@@ -280,6 +280,200 @@ let test_integration_wrap_limit () =
   assert_contains ~msg:"has alpha" ~needle:"alpha" result;
   assert_contains ~msg:"has beta" ~needle:"beta" result
 
+(* ── wrap_where unit tests ──────────────────────────── *)
+
+let test_wrap_where_empty_clauses () =
+  let result = Codegen.wrap_where ~field_types:[] [] "some_expr" in
+  assert_equal ~msg:"empty clauses returns input unchanged" "some_expr" result
+
+let test_wrap_where_numeric_comparison () =
+  let clause = { Types.w_field = "score"; w_op = Types.Gt; w_value = "10" } in
+  let result = Codegen.wrap_where ~field_types:[("score", Types.Number)] [clause] "some_expr" in
+  assert_contains ~msg:"contains inner expr" ~needle:"some_expr" result;
+  assert_contains ~msg:"contains std.array.filter" ~needle:"std.array.filter" result;
+  assert_contains ~msg:"contains r.score > 10" ~needle:"r.score > 10" result
+
+let test_wrap_where_string_value () =
+  let clause = { Types.w_field = "label"; w_op = Types.Eq; w_value = "alpha" } in
+  let result = Codegen.wrap_where ~field_types:[("label", Types.String)] [clause] "some_expr" in
+  assert_contains ~msg:"contains quoted value" ~needle:{|r.label == "alpha"|} result
+
+let test_wrap_where_contains () =
+  let clause = { Types.w_field = "label"; w_op = Types.Contains; w_value = "a" } in
+  let result = Codegen.wrap_where ~field_types:[] [clause] "some_expr" in
+  assert_contains ~msg:"contains std.string.contains" ~needle:"std.string.contains" result;
+  assert_contains ~msg:"contains search string" ~needle:{|"a"|} result;
+  assert_contains ~msg:"references field" ~needle:"r.label" result
+
+(* ── wrap_sort_by unit tests ────────────────────────── *)
+
+let test_wrap_sort_by_numeric () =
+  let result = Codegen.wrap_sort_by ~field_types:[("score", Types.Number)] "score" Types.Asc "some_expr" in
+  assert_contains ~msg:"contains std.number.compare" ~needle:"std.number.compare" result;
+  assert_contains ~msg:"contains std.array.sort" ~needle:"std.array.sort" result;
+  assert_contains ~msg:"contains a.score b.score" ~needle:"a.score b.score" result
+
+let test_wrap_sort_by_string () =
+  let result = Codegen.wrap_sort_by ~field_types:[("name", Types.String)] "name" Types.Asc "some_expr" in
+  assert_contains ~msg:"contains std.string.compare" ~needle:"std.string.compare" result
+
+let test_wrap_sort_by_desc () =
+  let result = Codegen.wrap_sort_by ~field_types:[("score", Types.Number)] "score" Types.Desc "some_expr" in
+  assert_contains ~msg:"desc swaps a/b: b.score a.score" ~needle:"b.score a.score" result
+
+(* ── wrap_unique unit tests ─────────────────────────── *)
+
+let test_wrap_unique () =
+  let result = Codegen.wrap_unique "category" "some_expr" in
+  assert_contains ~msg:"contains fold_right" ~needle:"std.array.fold_right" result;
+  assert_contains ~msg:"maps to field" ~needle:"r.category" result;
+  assert_contains ~msg:"contains std.array.elem" ~needle:"std.array.elem" result
+
+(* ── wrap_count unit tests ──────────────────────────── *)
+
+let test_wrap_count () =
+  let result = Codegen.wrap_count "some_expr" in
+  assert_contains ~msg:"contains std.array.length" ~needle:"std.array.length" result;
+  assert_contains ~msg:"handles records" ~needle:"std.is_record" result;
+  assert_contains ~msg:"handles arrays" ~needle:"std.is_array" result
+
+(* ── wrap_list_fields unit tests ────────────────────── *)
+
+let test_wrap_list_fields_depth_1 () =
+  let result = Codegen.wrap_list_fields 1 "some_expr" in
+  assert_contains ~msg:"contains std.record.fields" ~needle:"std.record.fields" result;
+  assert_contains ~msg:"contains inner expr" ~needle:"some_expr" result
+
+let test_wrap_list_fields_deep () =
+  let result = Codegen.wrap_list_fields 3 "some_expr" in
+  assert_contains ~msg:"contains deep_fields" ~needle:"deep_fields" result;
+  assert_contains ~msg:"contains inner expr" ~needle:"some_expr" result;
+  assert_contains ~msg:"contains std.record.to_array" ~needle:"std.record.to_array" result
+
+(* ── Integration tests for v2 built-in flags ────────── *)
+
+let test_integration_where_numeric () =
+  let path = fixture_path "with_rows.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let clause = { Types.w_field = "score"; w_op = Types.Gt; w_value = "10" } in
+  let filtered = Codegen.wrap_where ~field_types:[("score", Types.Number)] [clause] inner in
+  let program = Codegen.wrap_count filtered in
+  let result = run_nickel program in
+  assert_equal ~msg:"where score>10 count is 3" "3" result
+
+let test_integration_where_string () =
+  let path = fixture_path "with_rows.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let clause = { Types.w_field = "label"; w_op = Types.Eq; w_value = "alpha" } in
+  let filtered = Codegen.wrap_where ~field_types:[("label", Types.String)] [clause] inner in
+  let program = Codegen.wrap_count filtered in
+  let result = run_nickel program in
+  assert_equal ~msg:"where label=alpha count is 1" "1" result
+
+let test_integration_where_contains () =
+  let path = fixture_path "with_rows.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let clause = { Types.w_field = "label"; w_op = Types.Contains; w_value = "a" } in
+  let filtered = Codegen.wrap_where ~field_types:[] [clause] inner in
+  let program = Codegen.wrap_count filtered in
+  let result = run_nickel program in
+  assert_equal ~msg:"where label~a count is 4" "4" result
+
+let test_integration_sort_by_asc () =
+  let path = fixture_path "with_rows.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let sorted = Codegen.wrap_sort_by ~field_types:[("score", Types.Number)] "score" Types.Asc inner in
+  let program = Printf.sprintf {|(%s) |> std.array.first |> (fun r => r.score)|} sorted in
+  let result = run_nickel program in
+  assert_equal ~msg:"sort asc first score is 5" "5" result
+
+let test_integration_sort_by_desc () =
+  let path = fixture_path "with_rows.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let sorted = Codegen.wrap_sort_by ~field_types:[("score", Types.Number)] "score" Types.Desc inner in
+  let program = Printf.sprintf {|(%s) |> std.array.first |> (fun r => r.score)|} sorted in
+  let result = run_nickel program in
+  assert_equal ~msg:"sort desc first score is 30" "30" result
+
+let test_integration_unique () =
+  let path = fixture_path "multi.ncl" in
+  let inner = Codegen.multi_file_program
+    ~expr:"data.codes"
+    [("data", path)] in
+  let program = Codegen.wrap_unique "category" inner in
+  let result = run_nickel program in
+  assert_contains ~msg:"unique has A" ~needle:{|"A"|} result;
+  assert_contains ~msg:"unique has B" ~needle:{|"B"|} result;
+  assert_contains ~msg:"unique has C" ~needle:{|"C"|} result
+
+let test_integration_count_array () =
+  let path = fixture_path "with_rows.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let program = Codegen.wrap_count inner in
+  let result = run_nickel program in
+  assert_equal ~msg:"count rows is 5" "5" result
+
+let test_integration_count_record () =
+  let path = fixture_path "simple.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["name"; "value"; "active"]
+    ~expr:"_file"
+    path in
+  let program = Codegen.wrap_count inner in
+  let result = run_nickel program in
+  assert_equal ~msg:"count fields in simple.ncl is 3" "3" result
+
+let test_integration_list_fields_shallow () =
+  let path = fixture_path "simple.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["name"; "value"; "active"]
+    ~expr:"_file"
+    path in
+  let program = Codegen.wrap_list_fields 1 inner in
+  let result = run_nickel program in
+  assert_contains ~msg:"fields has active" ~needle:{|"active"|} result;
+  assert_contains ~msg:"fields has name" ~needle:{|"name"|} result;
+  assert_contains ~msg:"fields has value" ~needle:{|"value"|} result
+
+let test_integration_list_fields_deep () =
+  let path = fixture_path "nested.ncl" in
+  let inner = Codegen.single_file_program
+    ~fields:["users"]
+    ~expr:"users"
+    path in
+  let program = Codegen.wrap_list_fields 2 inner in
+  let result = run_nickel program in
+  assert_contains ~msg:"deep fields has address.city" ~needle:{|"address.city"|} result
+
+let test_integration_type_discovery () =
+  let path = fixture_path "with_rows.ncl" in
+  let base = Codegen.single_file_program
+    ~fields:["rows"; "metadata"]
+    ~expr:"rows"
+    path in
+  let program = Codegen.type_discovery_expr base in
+  let result = run_nickel program in
+  assert_contains ~msg:"id is number" ~needle:{|"number"|} result;
+  assert_contains ~msg:"label is string" ~needle:{|"string"|} result
+
 (* ── Runner ──────────────────────────────────────────── *)
 
 let () =
@@ -303,6 +497,29 @@ let () =
     test_generate_with_fields_and_limit;
   run_test "generate multi file"
     test_generate_multi_file;
+  (* v2 unit tests *)
+  run_test "wrap_where empty clauses returns input unchanged"
+    test_wrap_where_empty_clauses;
+  run_test "wrap_where numeric comparison"
+    test_wrap_where_numeric_comparison;
+  run_test "wrap_where string value generates quoted filter"
+    test_wrap_where_string_value;
+  run_test "wrap_where contains generates std.string.contains"
+    test_wrap_where_contains;
+  run_test "wrap_sort_by numeric uses std.number.compare"
+    test_wrap_sort_by_numeric;
+  run_test "wrap_sort_by string uses std.string.compare"
+    test_wrap_sort_by_string;
+  run_test "wrap_sort_by desc swaps a/b arguments"
+    test_wrap_sort_by_desc;
+  run_test "wrap_unique generates fold_right dedup pattern"
+    test_wrap_unique;
+  run_test "wrap_count generates std.array.length"
+    test_wrap_count;
+  run_test "wrap_list_fields depth 1 generates std.record.fields"
+    test_wrap_list_fields_depth_1;
+  run_test "wrap_list_fields depth >1 generates deep_fields"
+    test_wrap_list_fields_deep;
   (* Integration tests *)
   run_test "integration: field discovery on simple.ncl"
     test_integration_field_discovery;
@@ -316,5 +533,28 @@ let () =
     test_integration_wrap_fields;
   run_test "integration: wrap_limit slicing"
     test_integration_wrap_limit;
+  (* v2 integration tests *)
+  run_test "integration: where numeric filter"
+    test_integration_where_numeric;
+  run_test "integration: where string filter"
+    test_integration_where_string;
+  run_test "integration: where contains filter"
+    test_integration_where_contains;
+  run_test "integration: sort-by asc"
+    test_integration_sort_by_asc;
+  run_test "integration: sort-by desc"
+    test_integration_sort_by_desc;
+  run_test "integration: unique categories"
+    test_integration_unique;
+  run_test "integration: count array"
+    test_integration_count_array;
+  run_test "integration: count record"
+    test_integration_count_record;
+  run_test "integration: list-fields shallow"
+    test_integration_list_fields_shallow;
+  run_test "integration: list-fields deep"
+    test_integration_list_fields_deep;
+  run_test "integration: type discovery"
+    test_integration_type_discovery;
   Printf.printf "\nResults: %d passed, %d failed\n" !tests_passed !tests_failed;
   if !tests_failed > 0 then exit 1

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nclq — Nickel Query Tool</title>
+<style>
+  :root {
+    --bg: #fafaf9;
+    --fg: #1c1917;
+    --muted: #78716c;
+    --accent: #b45309;
+    --code-bg: #f5f0eb;
+    --border: #d6d3d1;
+    --max-w: 640px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1917;
+      --fg: #e7e5e4;
+      --muted: #a8a29e;
+      --accent: #fbbf24;
+      --code-bg: #292524;
+      --border: #44403c;
+    }
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.6;
+    padding: 3rem 1.5rem;
+  }
+  .wrap { max-width: var(--max-w); margin: 0 auto; }
+  h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.03em; margin-bottom: 0.25rem; }
+  h1 span { color: var(--accent); }
+  .tagline { color: var(--muted); font-size: 1.1rem; margin-bottom: 2rem; }
+  h2 {
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 2.5rem 0 0.75rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.3rem;
+  }
+  p, li { margin-bottom: 0.5rem; }
+  ul { padding-left: 1.25rem; }
+  code {
+    font-family: "SF Mono", "Fira Code", "Cascadia Code", Menlo, monospace;
+    font-size: 0.88em;
+    background: var(--code-bg);
+    padding: 0.15em 0.35em;
+    border-radius: 3px;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem 1.25rem;
+    overflow-x: auto;
+    margin: 0.75rem 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; }
+  .comment { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--border); }
+  th { font-weight: 600; color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .install-box {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem 1.25rem;
+    margin: 0.75rem 0;
+  }
+  .install-box code { background: none; }
+  footer { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1><span>nclq</span></h1>
+<p class="tagline">Query Nickel files with nickel expressions.</p>
+
+<p>Top-level fields are automatically in scope — no import boilerplate.
+Write the expression, point at the file, get the result.</p>
+
+<pre><code><span class="comment"># Count rows — no imports, no jq</span>
+nclq 'rows |> std.array.length' cog_tabulation.ncl
+<span class="comment"># => 357</span>
+
+<span class="comment"># Filter + project</span>
+nclq 'rows' data.ncl --where 'score>10' --fields id,name --limit 5
+
+<span class="comment"># Unique values</span>
+nclq 'rows' data.ncl --unique category
+
+<span class="comment"># Inspect nested config</span>
+nclq config.ncl --list-fields --depth 2</code></pre>
+
+<h2>Install</h2>
+
+<p>Requires <a href="https://nickel-lang.org">nickel</a> on <code>$PATH</code> and an OCaml toolchain.</p>
+
+<div class="install-box">
+<code>dune build && scripts/install.sh</code>
+</div>
+
+<p>Installs to <code>~/.local/bin/nclq</code>.</p>
+
+<h2>How it works</h2>
+
+<p><code>nclq</code> generates nickel code and pipes it to <code>nickel eval</code>.
+In single-file mode, it discovers top-level fields and binds them into scope.
+Built-in flags (<code>--where</code>, <code>--sort-by</code>, etc.) generate additional nickel wrapping code.
+Type discovery uses a preliminary eval so <code>--where score>10</code> knows <code>score</code> is a number.</p>
+
+<h2>Built-in flags</h2>
+
+<p>Flags compose with the expression result in a fixed pipeline:</p>
+<p><strong>where → sort-by → unique → fields → limit → count</strong></p>
+
+<table>
+  <tr><th>Flag</th><th>Purpose</th></tr>
+  <tr><td><code>--where COND</code></td><td>Filter: <code>field=val</code>, <code>field&gt;val</code>, <code>field~substr</code>. Repeatable, ANDed.</td></tr>
+  <tr><td><code>--sort-by FIELD</code></td><td>Sort by field. Type auto-detected. Add <code>--desc</code> for descending.</td></tr>
+  <tr><td><code>--unique FIELD</code></td><td>Extract unique values of a field.</td></tr>
+  <tr><td><code>--fields F1,F2</code></td><td>Project named fields from records.</td></tr>
+  <tr><td><code>--limit N</code></td><td>Truncate arrays to first N elements.</td></tr>
+  <tr><td><code>--count</code></td><td>Return count instead of data.</td></tr>
+  <tr><td><code>--list-fields</code></td><td>List field names. <code>--depth N</code> for nested.</td></tr>
+  <tr><td><code>--format FMT</code></td><td>Output as nickel, json, yaml, or toml.</td></tr>
+  <tr><td><code>--raw</code></td><td>Strip quotes from string output.</td></tr>
+  <tr><td><code>--compact</code></td><td>Single-line output.</td></tr>
+  <tr><td><code>-f NAME=FILE</code></td><td>Multi-file mode with named bindings.</td></tr>
+</table>
+
+<h2>Examples</h2>
+
+<pre><code><span class="comment"># View a file</span>
+nclq data.ncl --compact
+
+<span class="comment"># Filter rows where agg_level is 1 and description contains "Revenue"</span>
+nclq 'rows' cog_tabulation.ncl --where agg_level=1 --where 'description~Revenue'
+
+<span class="comment"># Top 3 by score, descending</span>
+nclq 'rows' data.ncl --sort-by score --desc --limit 3
+
+<span class="comment"># Count matching rows</span>
+nclq 'rows' data.ncl --where 'description~Education' --count
+
+<span class="comment"># Cross-reference two files</span>
+nclq 'tab.rows |> std.array.filter (fun r =>
+       std.array.elem r.id (cb.codes |> std.array.map (fun c => c.id)))' \
+  -f tab=tabulation.ncl -f cb=codebook.ncl
+
+<span class="comment"># Pipe from stdin</span>
+echo '{ x = 1, y = 2 }' | nclq 'x + y'
+
+<span class="comment"># JSON export for jq</span>
+nclq 'rows' data.ncl --where 'score>10' --format json | jq '.[].id'</code></pre>
+
+<h2>Why</h2>
+
+<p>The nickel CLI can evaluate, export, and typecheck <code>.ncl</code> files,
+but it can't filter or inspect data without serializing to JSON and piping through <code>jq</code>.
+In a research monorepo with nickel files exceeding 4,000 lines,
+every ad-hoc query required a verbose pipeline:</p>
+
+<pre><code>nickel export --format json input.ncl | jq '[.rows[] | select(.item_code == null)]'</code></pre>
+
+<p><code>nclq</code> replaces this with:</p>
+
+<pre><code>nclq 'rows' input.ncl --where 'item_code!=null'</code></pre>
+
+<footer>
+  Written in OCaml. MIT license. Built with <a href="https://nickel-lang.org">Nickel</a>.
+</footer>
+
+</div>
+</body>
+</html>

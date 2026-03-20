@@ -119,12 +119,21 @@ let parse_binding s =
     else
       Ok (name, canonicalize path)
 
+let looks_like_ncl_file s =
+  Filename.check_suffix s ".ncl" || Sys.file_exists s
+
 let main_cmd expr file format_str fields_str limit raw compact bindings =
   (match Runner.find_nickel () with
    | Error _ ->
      Printf.eprintf "nclq: error: 'nickel' not found on $PATH\n";
      exit 127
    | Ok _ -> ());
+  (* If expr looks like an .ncl file and no file was given, treat expr as
+     the file and default the expression to _file. *)
+  let expr, file = match file with
+    | None when looks_like_ncl_file expr -> ("_file", Some expr)
+    | _ -> (expr, file)
+  in
   let format = match Types.format_of_string format_str with
     | Ok f -> f
     | Error e -> Printf.eprintf "nclq: %s\n" e; exit 2

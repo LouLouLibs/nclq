@@ -10,7 +10,7 @@ let canonicalize path =
 
 let is_valid_binding_name s =
   String.length s > 0 &&
-  (match s.[0] with 'a'..'z' | 'A'..'Z' | '_' -> true | _ -> false) &&
+  (match s.[0] with 'a'..'z' | 'A'..'Z' -> true | _ -> false) &&
   String.to_seq s |> Seq.for_all (fun c ->
     match c with 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' -> true | _ -> false)
 
@@ -133,10 +133,13 @@ let main_cmd expr file format_str fields_str limit raw compact bindings =
     | "" -> []
     | s -> String.split_on_char ',' s |> List.map String.trim
   in
+  (* Stdin mode: only when no file, no bindings, and stdin is not a tty.
+     When file or bindings are given, stdin is ignored — same as jq behavior.
+     We can't reliably detect piped stdin in non-tty contexts (dune exec, scripts). *)
   let is_stdin = not (Unix.isatty Unix.stdin) && file = None && bindings = [] in
   let input = match bindings, file, is_stdin with
     | [], None, true -> Types.Stdin
-    | [], Some f, false ->
+    | [], Some f, _ ->
       if not (Sys.file_exists f) then begin
         Printf.eprintf "nclq: error: file not found: %s\n" f;
         exit 2
@@ -145,7 +148,7 @@ let main_cmd expr file format_str fields_str limit raw compact bindings =
     | [], None, false ->
       Printf.eprintf "nclq: error: no input file specified\n";
       exit 2
-    | bs, None, false ->
+    | bs, None, _ ->
       let parsed = List.map (fun b ->
         match parse_binding b with
         | Ok pair -> pair
@@ -154,9 +157,6 @@ let main_cmd expr file format_str fields_str limit raw compact bindings =
       Types.Multi_file parsed
     | _, Some _, _ ->
       Printf.eprintf "nclq: error: cannot combine positional file with -f bindings\n";
-      exit 2
-    | _, _, true ->
-      Printf.eprintf "nclq: error: cannot combine stdin with -f bindings\n";
       exit 2
   in
   let config = { Types.expr; input; format; fields; limit; raw; compact } in

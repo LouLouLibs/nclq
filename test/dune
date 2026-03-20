@@ -1,3 +1,4 @@
 (tests
  (names test_codegen test_postprocess test_runner)
- (libraries nclq_lib unix))
+ (libraries nclq_lib unix)
+ (deps (glob_files fixtures/*.ncl)))

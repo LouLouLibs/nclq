@@ -9,6 +9,18 @@ type input_mode =
   | Multi_file of (string * string) list    (* (name, absolute path) list *)
   | Stdin
 
+type where_op = Eq | Neq | Gt | Lt | Gte | Lte | Contains
+
+type where_clause = {
+  w_field : string;
+  w_op : where_op;
+  w_value : string;
+}
+
+type sort_order = Asc | Desc
+
+type field_type = Number | String | Bool | Enum | Other
+
 type config = {
   expr : string;
   input : input_mode;
@@ -17,7 +29,14 @@ type config = {
   limit : int option;
   raw : bool;
   compact : bool;
+  where_clauses : where_clause list;
+  sort_by : (string * sort_order) option;
+  unique : string option;
+  count : bool;
+  list_fields : bool;
+  list_fields_depth : int;
 }
 
 val format_of_string : string -> (output_format, string) result
 val string_of_format : output_format -> string
+val field_type_of_string : string -> field_type

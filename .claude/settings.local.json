@@ -1,7 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(opam list:*)"
+      "Bash(opam list:*)",
+      "Bash(dune exec:*)",
+      "Bash(dune runtest:*)",
+      "Bash(dune build:*)",
+      "Bash(/opt/homebrew/bin/nickel eval:*)",
+      "Bash(nclq:*)"
     ]
   }
 }

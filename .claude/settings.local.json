@@ -6,7 +6,9 @@
       "Bash(dune runtest:*)",
       "Bash(dune build:*)",
       "Bash(/opt/homebrew/bin/nickel eval:*)",
-      "Bash(nclq:*)"
+      "Bash(nclq:*)",
+      "WebSearch",
+      "Bash(nickel eval:*)"
     ]
   }
 }

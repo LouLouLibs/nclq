@@ -5,8 +5,8 @@ type output_format =
   | Toml
 
 type input_mode =
-  | Single_file of string
-  | Multi_file of (string * string) list
+  | Single_file of string                   (* absolute path *)
+  | Multi_file of (string * string) list    (* (name, absolute path) list *)
   | Stdin
 
 type config = {

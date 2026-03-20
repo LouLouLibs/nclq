@@ -122,8 +122,14 @@ let test_generate_single_file () =
     limit = None;
     raw = false;
     compact = false;
+    where_clauses = [];
+    sort_by = None;
+    unique = None;
+    count = false;
+    list_fields = false;
+    list_fields_depth = 1;
   } in
-  let result = Codegen.generate ~field_names:(Some ["rows"; "metadata"]) config in
+  let result = Codegen.generate ~field_names:(Some ["rows"; "metadata"]) ~field_types:None config in
   assert_contains ~msg:"imports file"
     ~needle:{|import "/tmp/test.ncl"|} result;
   assert_contains ~msg:"binds rows"
@@ -140,8 +146,14 @@ let test_generate_with_fields_and_limit () =
     limit = Some 5;
     raw = false;
     compact = false;
+    where_clauses = [];
+    sort_by = None;
+    unique = None;
+    count = false;
+    list_fields = false;
+    list_fields_depth = 1;
   } in
-  let result = Codegen.generate ~field_names:(Some ["name"; "value"]) config in
+  let result = Codegen.generate ~field_names:(Some ["name"; "value"]) ~field_types:None config in
   assert_contains ~msg:"has fields wrapping"
     ~needle:"std.is_array" result;
   assert_contains ~msg:"has limit wrapping"
@@ -156,8 +168,14 @@ let test_generate_multi_file () =
     limit = None;
     raw = false;
     compact = false;
+    where_clauses = [];
+    sort_by = None;
+    unique = None;
+    count = false;
+    list_fields = false;
+    list_fields_depth = 1;
   } in
-  let result = Codegen.generate ~field_names:None config in
+  let result = Codegen.generate ~field_names:None ~field_types:None config in
   assert_contains ~msg:"imports data"
     ~needle:{|let data = import "/tmp/data.ncl" in|} result;
   assert_contains ~msg:"contains expr"

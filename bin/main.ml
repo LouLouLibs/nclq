@@ -42,6 +42,73 @@ let read_stdin_to_tmpfile () =
   close_out oc;
   tmpfile
 
+let parse_binding s =
+  match String.index_opt s '=' with
+  | None -> Error (Printf.sprintf "invalid binding (expected NAME=PATH): %s" s)
+  | Some i ->
+    let name = String.sub s 0 i in
+    let path = String.sub s (i + 1) (String.length s - i - 1) in
+    if not (is_valid_binding_name name) then
+      Error (Printf.sprintf "invalid binding name '%s': must be alphanumeric + underscores, starting with a letter" name)
+    else if not (Sys.file_exists path) then
+      Error (Printf.sprintf "file not found: %s" path)
+    else
+      Ok (name, canonicalize path)
+
+let looks_like_ncl_file s =
+  Filename.check_suffix s ".ncl" || Sys.file_exists s
+
+let parse_where_clause s =
+  let operators = [
+    (">=", Types.Gte); ("<=", Types.Lte); ("!=", Types.Neq);
+    ("=", Types.Eq); (">", Types.Gt); ("<", Types.Lt); ("~", Types.Contains);
+  ] in
+  let find_op () =
+    List.find_map (fun (op_str, op_val) ->
+      let op_len = String.length op_str in
+      let rec search i =
+        if i > String.length s - op_len then None
+        else if i > 0 && String.sub s i op_len = op_str then
+          Some (i, op_len, op_val)
+        else search (i + 1)
+      in
+      search 1
+    ) operators
+  in
+  match find_op () with
+  | None -> Error (Printf.sprintf "invalid --where clause (no operator found): %s" s)
+  | Some (pos, op_len, op) ->
+    let field = String.trim (String.sub s 0 pos) in
+    let value = String.trim (String.sub s (pos + op_len) (String.length s - pos - op_len)) in
+    if field = "" then Error (Printf.sprintf "invalid --where clause (empty field): %s" s)
+    else if value = "" then Error (Printf.sprintf "invalid --where clause (empty value): %s" s)
+    else Ok { Types.w_field = field; w_op = op; w_value = value }
+
+let discover_field_types base_program =
+  let program = Codegen.type_discovery_expr base_program in
+  match Runner.run ~format:Types.Nickel program with
+  | Error _ -> []
+  | Ok output ->
+    let s = String.trim output in
+    let s = if String.length s >= 2 then String.sub s 1 (String.length s - 2) else s in
+    String.split_on_char ',' s
+    |> List.filter_map (fun entry ->
+      let entry = String.trim entry in
+      if entry = "" then None
+      else
+        match String.index_opt entry '=' with
+        | None -> None
+        | Some i ->
+          let key = String.trim (String.sub entry 0 i) in
+          let value = String.trim (String.sub entry (i + 1) (String.length entry - i - 1)) in
+          let value =
+            let len = String.length value in
+            if len >= 2 && value.[0] = '"' && value.[len-1] = '"' then
+              String.sub value 1 (len - 2)
+            else value
+          in
+          Some (key, Types.field_type_of_string value))
+
 (* ── Main logic ──────────────────────────────────────── *)
 
 let run_nclq config =
@@ -55,7 +122,17 @@ let run_nclq config =
     | Types.Single_file path -> Some (discover_fields path)
     | _ -> None
   in
-  let program = Codegen.generate ~field_names config in
+  let needs_types = config.where_clauses <> [] || config.sort_by <> None in
+  let field_types =
+    if needs_types then
+      let base_program = Codegen.generate ~field_names ~field_types:None
+        { config with where_clauses = []; sort_by = None; unique = None;
+          count = false; list_fields = false; fields = []; limit = None } in
+      Some (discover_field_types base_program)
+    else
+      None
+  in
+  let program = Codegen.generate ~field_names ~field_types config in
   let result = Runner.run ~format:config.format program in
   Option.iter (fun f -> try Sys.remove f with _ -> ()) tmpfile;
   match result with
@@ -106,23 +183,36 @@ let file_bindings_arg =
   let doc = "Bind a file to a name (NAME=PATH). Can be repeated." in
   Arg.(value & opt_all string [] & info ["f"] ~docv:"NAME=FILE" ~doc)
 
-let parse_binding s =
-  match String.index_opt s '=' with
-  | None -> Error (Printf.sprintf "invalid binding (expected NAME=PATH): %s" s)
-  | Some i ->
-    let name = String.sub s 0 i in
-    let path = String.sub s (i + 1) (String.length s - i - 1) in
-    if not (is_valid_binding_name name) then
-      Error (Printf.sprintf "invalid binding name '%s': must be alphanumeric + underscores, starting with a letter" name)
-    else if not (Sys.file_exists path) then
-      Error (Printf.sprintf "file not found: %s" path)
-    else
-      Ok (name, canonicalize path)
+let where_arg =
+  let doc = "Filter rows by condition. Operators: = != > < >= <= ~(contains). Repeatable, ANDed." in
+  Arg.(value & opt_all string [] & info ["where"] ~docv:"CONDITION" ~doc)
 
-let looks_like_ncl_file s =
-  Filename.check_suffix s ".ncl" || Sys.file_exists s
+let sort_by_arg =
+  let doc = "Sort results by field (type auto-detected)." in
+  Arg.(value & opt (some string) None & info ["sort-by"] ~docv:"FIELD" ~doc)
 
-let main_cmd expr file format_str fields_str limit raw compact bindings =
+let desc_arg =
+  let doc = "Sort in descending order (use with --sort-by)." in
+  Arg.(value & flag & info ["desc"] ~doc)
+
+let unique_arg =
+  let doc = "Extract unique values of a field." in
+  Arg.(value & opt (some string) None & info ["unique"] ~docv:"FIELD" ~doc)
+
+let count_arg =
+  let doc = "Return count instead of results." in
+  Arg.(value & flag & info ["count"] ~doc)
+
+let list_fields_arg =
+  let doc = "List field names of the result." in
+  Arg.(value & flag & info ["list-fields"] ~doc)
+
+let depth_arg =
+  let doc = "Depth for --list-fields (default: 1)." in
+  Arg.(value & opt int 1 & info ["depth"] ~docv:"N" ~doc)
+
+let main_cmd expr file format_str fields_str limit raw compact bindings
+    where_strs sort_by_str desc unique_field do_count list_fields depth =
   (match Runner.find_nickel () with
    | Error _ ->
      Printf.eprintf "nclq: error: 'nickel' not found on $PATH\n";
@@ -141,6 +231,17 @@ let main_cmd expr file format_str fields_str limit raw compact bindings =
   let fields = match fields_str with
     | "" -> []
     | s -> String.split_on_char ',' s |> List.map String.trim
+  in
+  let where_clauses = List.map (fun s ->
+    match parse_where_clause s with
+    | Ok clause -> clause
+    | Error e -> Printf.eprintf "nclq: %s\n" e; exit 2
+  ) where_strs in
+  let sort_by = match sort_by_str with
+    | None -> None
+    | Some field ->
+      let order = if desc then Types.Desc else Types.Asc in
+      Some (field, order)
   in
   (* Stdin mode: only when no file, no bindings, and stdin is not a tty.
      When file or bindings are given, stdin is ignored — same as jq behavior.
@@ -168,14 +269,20 @@ let main_cmd expr file format_str fields_str limit raw compact bindings =
       Printf.eprintf "nclq: error: cannot combine positional file with -f bindings\n";
       exit 2
   in
-  let config = { Types.expr; input; format; fields; limit; raw; compact } in
+  let config = {
+    Types.expr; input; format; fields; limit; raw; compact;
+    where_clauses; sort_by; unique = unique_field;
+    count = do_count; list_fields; list_fields_depth = depth;
+  } in
   run_nclq config
 
 let cmd =
   let doc = "Query nickel files with nickel expressions." in
-  let info = Cmd.info "nclq" ~version:"0.1.0" ~doc in
+  let info = Cmd.info "nclq" ~version:"0.2.0" ~doc in
   let term = Term.(const main_cmd $ expr_arg $ file_arg $ format_arg
-    $ fields_arg $ limit_arg $ raw_arg $ compact_arg $ file_bindings_arg) in
+    $ fields_arg $ limit_arg $ raw_arg $ compact_arg $ file_bindings_arg
+    $ where_arg $ sort_by_arg $ desc_arg $ unique_arg $ count_arg
+    $ list_fields_arg $ depth_arg) in
   Cmd.v info term
 
 let () = exit (Cmd.eval cmd)

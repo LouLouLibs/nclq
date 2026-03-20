@@ -1,0 +1,4 @@
+(executable
+ (name main)
+ (public_name nclq)
+ (libraries nclq_lib cmdliner))

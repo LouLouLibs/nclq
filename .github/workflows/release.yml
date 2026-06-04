@@ -1,0 +1,35 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.1"
+
+      - name: Install build dependencies
+        run: opam install . --deps-only --yes
+
+      - name: Build
+        run: opam exec -- dune build --release
+
+      - name: Stage binary
+        run: install -m755 _build/default/bin/main.exe nclq-linux-amd64
+
+      - name: Smoke test
+        run: ./nclq-linux-amd64 --help >/dev/null
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: nclq-linux-amd64
